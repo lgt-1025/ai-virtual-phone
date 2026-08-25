@@ -1165,6 +1165,7 @@ function CharListView({
                   onEditTap={handleCharEditTap}
                   onDragMoveAt={handleCharDragMoveAt}
                   onDropAt={handleCharDropAt}
+                  use2dTransform
                   trashBinRef={trashBinRef}
                   onDragActiveChange={setIsAnyDragging}
                   onOverTrashChange={setOverTrashBin}
@@ -1600,7 +1601,7 @@ function CharListView({
 function DraggableNode({
   id, x, y, rot, zIndex, children, onDragEnd, onClick, className, w, isEditing, onDeleteIntent,
   trashBinRef, onDragActiveChange, onOverTrashChange, zoom = 1, pinchRef,
-  onEditTap, onDragMoveAt, onDropAt
+  onEditTap, onDragMoveAt, onDropAt, use2dTransform = false
 }: {
   id: string; x: number; y: number; rot: number; zIndex: number;
   children: React.ReactNode;
@@ -1619,6 +1620,8 @@ function DraggableNode({
   onDragMoveAt?: (clientX: number, clientY: number) => void;
   /** 松手时的落点处理；返回 true 表示已被消费（如归档进其他世界），位置回弹 */
   onDropAt?: (id: string, clientX: number, clientY: number) => boolean;
+  /** 使用二维位移，避免 3D 合成导致档案墙图片重采样模糊 */
+  use2dTransform?: boolean;
 }) {
   const [pos, setPos] = useState({ x, y });
   const [isDragging, setIsDragging] = useState(false);
@@ -1740,7 +1743,9 @@ function DraggableNode({
       onClickCapture={handleClick}
       style={{
         width: w,
-        transform: `translate3d(${pos.x}px, ${pos.y}px, 0) rotate(${rot}deg)`,
+        transform: use2dTransform
+          ? `translate(${pos.x}px, ${pos.y}px) rotate(${rot}deg)`
+          : `translate3d(${pos.x}px, ${pos.y}px, 0) rotate(${rot}deg)`,
         zIndex: isDragging ? 9999999 : zIndex,
         cursor: isDragging ? 'grabbing' : 'grab',
         touchAction: 'none',
@@ -1882,7 +1887,7 @@ function CharArchiveView({
   }, [isEditing, char]);
 
   async function handleAvatarFile(file: File) {
-    const url = await fileToDataUrl(file);
+    const url = await fileToDataUrl(file, { maxSize: 2560, quality: 0.92 });
     setAvatar(url);
   }
 
@@ -2608,22 +2613,25 @@ function AutoResizingTextarea({
 
 // ── 工具函数 ─────────────────────────────────────────
 
-function fileToDataUrl(file: File): Promise<string> {
+function fileToDataUrl(
+  file: File,
+  options: { maxSize?: number; quality?: number } = {},
+): Promise<string> {
+  const { maxSize = 400, quality = 0.8 } = options;
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const MAX_SIZE = 400;
         let w = img.width;
         let h = img.height;
-        if (w > MAX_SIZE || h > MAX_SIZE) {
+        if (w > maxSize || h > maxSize) {
           if (w > h) {
-            h = Math.round(h * MAX_SIZE / w);
-            w = MAX_SIZE;
+            h = Math.round(h * maxSize / w);
+            w = maxSize;
           } else {
-            w = Math.round(w * MAX_SIZE / h);
-            h = MAX_SIZE;
+            w = Math.round(w * maxSize / h);
+            h = maxSize;
           }
         }
         const canvas = document.createElement("canvas");
@@ -2634,7 +2642,7 @@ function fileToDataUrl(file: File): Promise<string> {
         ctx.drawImage(img, 0, 0, w, h);
 
         // Use webp or jpeg to heavily compress large png files before saving to localstorage
-        resolve(canvas.toDataURL("image/webp", 0.8));
+        resolve(canvas.toDataURL("image/webp", quality));
       };
       img.onerror = () => resolve(reader.result as string); // fallback to raw
       img.src = reader.result as string;
